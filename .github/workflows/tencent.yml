@@ -72,8 +72,10 @@ jobs:
           esac
           docker pull "$FULL_IMAGE"
           docker rm -f "$NAME" || true
-          docker run -d --name "$NAME" --restart unless-stopped \
-            -p "$PORT:$PORT" "$FULL_IMAGE"
+          docker run -d --name $CONTAINER_NAME --restart unless-stopped \
+          --network app-net \
+          $IMAGE:$GITHUB_SHA
+          
           sleep 5
           docker ps --filter "name=$NAME" --format '{{.Status}}'
           REMOTE
