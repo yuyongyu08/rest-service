@@ -7,7 +7,7 @@ on:
 env:
   IMAGE_NAME: rest-service
   CONTAINER_NAME: rest-service
-  REMOTE_DIR: /opt/rest-service
+  REMOTE_DIR: /home/ubuntu/rest-service
   APP_PORT: "8080"          # 改成 rest-service 实际监听端口
   SSH_USER: ubuntu          # 改成 CVM 上的部署用户
 
