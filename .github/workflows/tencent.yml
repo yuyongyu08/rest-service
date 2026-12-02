@@ -7,7 +7,7 @@ on:
     inputs:
       image_tag:
         description: '要部署的镜像 tag（留空用本次 commit）'
-        required: false
+        required: true
         default: ''
 
 env:
@@ -58,18 +58,23 @@ jobs:
         env:
           CVM_HOST: ${{ secrets.CVM_HOST }}
           DEPLOY_TAG: ${{ github.event.inputs.image_tag || github.sha }}
+          IMAGE_REF: ccr.ccs.tencentyun.com/rest-demo/rest-service
         run: |
-          ssh "$SSH_USER@$CVM_HOST" bash -s <<EOF
+          FULL_IMAGE="$IMAGE_REF:$DEPLOY_TAG"
+          echo "即将部署的镜像：$FULL_IMAGE"
+          ssh "$SSH_USER@$CVM_HOST" bash -s -- "$FULL_IMAGE" "$CONTAINER_NAME" "$APP_PORT" <<'REMOTE'
           set -euo pipefail
-          IMAGE=$TCR_REGISTRY/$TCR_NAMESPACE/$IMAGE_NAME
-          docker pull \$IMAGE:$GITHUB_SHA
-          docker rm -f $CONTAINER_NAME || true
-          docker run -d \
-            --name $CONTAINER_NAME \
-            --restart unless-stopped \
-            -p $APP_PORT:$APP_PORT \
-            \$IMAGE:$DEPLOY_TAG
+          FULL_IMAGE="$1"
+          NAME="$2"
+          PORT="$3"
+          case "$FULL_IMAGE" in
+            *:) echo "ERROR: 镜像 tag 为空，已中止" >&2; exit 1 ;;
+          esac
+          docker pull "$FULL_IMAGE"
+          docker rm -f "$NAME" || true
+          docker run -d --name "$NAME" --restart unless-stopped \
+            -p "$PORT:$PORT" "$FULL_IMAGE"
           sleep 5
-          docker ps --filter "name=$CONTAINER_NAME" --format '{{.Status}}'
-          docker image prune -f
-          EOF
+          docker ps --filter "name=$NAME" --format '{{.Status}}'
+          REMOTE
+      
