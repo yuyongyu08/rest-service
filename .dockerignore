@@ -1,0 +1,12 @@
+target/
+.git/
+.github/
+.idea/
+.vscode/
+.joycode/
+.mvn/
+*.iml
+*.log
+HELP.md
+Dockerfile
+.dockerignore

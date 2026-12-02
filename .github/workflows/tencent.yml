@@ -39,7 +39,10 @@ jobs:
         CVM_HOST: ${{ secrets.CVM_HOST }}
       run: |
         ssh "$SSH_USER@$CVM_HOST" "mkdir -p $REMOTE_DIR"
-        rsync -az --delete --exclude='.git' \
+        rsync -az --delete \
+          --exclude='.git' \
+          --exclude='target' \
+          --exclude='build' \
           -e "ssh -o StrictHostKeyChecking=yes" \
           ./ "$SSH_USER@$CVM_HOST:$REMOTE_DIR/"
 
