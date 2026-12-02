@@ -25,4 +25,9 @@ public class GreetingController {
     public Greeting greeting3(@RequestParam(defaultValue = "World") String name) {
         return new Greeting(counter.incrementAndGet(), template.formatted(name), "greeting3");
     }
+
+    @RequestMapping(path = "/greeting4", method = RequestMethod.GET)
+    public Greeting greeting4(@RequestParam(defaultValue = "World") String name) {
+        return new Greeting(counter.incrementAndGet(), template.formatted(name), "greeting4");
+    }
 }
