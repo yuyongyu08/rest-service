@@ -3,6 +3,12 @@ name: Build and Deploy rest-service to CVM
 on:
   push:
     branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: '要部署的镜像 tag（留空用本次 commit）'
+        required: false
+        default: ''
 
 env:
   IMAGE_NAME: rest-service
@@ -31,6 +37,7 @@ jobs:
             docker login $TCR_REGISTRY -u "${{ secrets.TCR_USERNAME }}" --password-stdin
 
       - name: Build and push image
+        if: github.event_name == 'push'
         run: |
           IMAGE=$TCR_REGISTRY/$TCR_NAMESPACE/$IMAGE_NAME
           docker build -t $IMAGE:$GITHUB_SHA -t $IMAGE:latest .
@@ -50,6 +57,7 @@ jobs:
       - name: Pull and restart on CVM
         env:
           CVM_HOST: ${{ secrets.CVM_HOST }}
+          DEPLOY_TAG: ${{ github.event.inputs.image_tag || github.sha }}
         run: |
           ssh "$SSH_USER@$CVM_HOST" bash -s <<EOF
           set -euo pipefail
@@ -60,7 +68,7 @@ jobs:
             --name $CONTAINER_NAME \
             --restart unless-stopped \
             -p $APP_PORT:$APP_PORT \
-            \$IMAGE:$GITHUB_SHA
+            \$IMAGE:$DEPLOY_TAG
           sleep 5
           docker ps --filter "name=$CONTAINER_NAME" --format '{{.Status}}'
           docker image prune -f
