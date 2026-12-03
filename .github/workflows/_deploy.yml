@@ -1,0 +1,190 @@
+name: _deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment_name:
+        description: 'GitHub Environment 名称（production / staging）'
+        type: string
+        required: true
+      container_name:
+        description: 'CVM 上的容器名，必须与环境一一对应'
+        type: string
+        required: true
+      host_port:
+        description: '宿主机端口（8080 / 8090）'
+        type: string
+        required: true
+      tag_prefix:
+        description: '镜像 tag 前缀，生产为空串，预发为 staging-'
+        type: string
+        required: true
+      spring_profile:
+        description: 'Spring Boot profile'
+        type: string
+        required: true
+      memory_limit:
+        description: '容器内存上限，如 512m'
+        type: string
+        required: false
+        default: '512m'
+      image_tag:
+        description: '手动指定要部署的 tag（回滚用），留空则用本次 commit'
+        type: string
+        required: false
+        default: ''
+    secrets:
+      TCR_USERNAME:
+        required: true
+      TCR_PASSWORD:
+        required: true
+      CVM_HOST:
+        required: true
+      CVM_SSH_KEY:
+        required: true
+      CVM_SSH_USER:
+        required: false
+
+env:
+  IMAGE_REPO: ccr.ccs.tencentyun.com/rest-demo/rest-service
+  TCR_REGISTRY: ccr.ccs.tencentyun.com
+  APP_INNER_PORT: "8080"
+
+jobs:
+  build-push-deploy:
+    name: Deploy ${{ inputs.environment_name }}
+    runs-on: ubuntu-latest
+    # 关键：environment 由调用方传入，审批规则/密钥作用域随之切换
+    environment: ${{ inputs.environment_name }}
+    permissions:
+      contents: read
+    concurrency:
+      # 同一个环境同时只允许一个部署在跑，避免并发 rm -f 打架
+      group: deploy-${{ inputs.environment_name }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve deploy tag
+        id: tag
+        run: |
+          MANUAL="${{ inputs.image_tag }}"
+          if [ -n "$MANUAL" ]; then
+            TAG="$MANUAL"
+          else
+            TAG="${{ inputs.tag_prefix }}${{ github.sha }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "本次部署 tag: $TAG"
+
+      - name: Login TCR
+        run: |
+          echo "${{ secrets.TCR_PASSWORD }}" | \
+            docker login "$TCR_REGISTRY" -u "${{ secrets.TCR_USERNAME }}" --password-stdin
+
+      - name: Build and push image
+        # 只有"用本次 commit 部署"时才构建；手动指定 tag 时跳过，直接拉已有镜像
+        if: inputs.image_tag == ''
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          docker build \
+            -t "$IMAGE_REPO:$TAG" \
+            -t "$IMAGE_REPO:${{ inputs.tag_prefix }}latest" \
+            .
+          docker push "$IMAGE_REPO:$TAG"
+          docker push "$IMAGE_REPO:${{ inputs.tag_prefix }}latest"
+
+      - name: Prepare SSH key
+        env:
+          CVM_HOST: ${{ secrets.CVM_HOST }}
+          CVM_SSH_KEY: ${{ secrets.CVM_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$CVM_SSH_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H "$CVM_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Pull and restart on CVM
+        env:
+          CVM_HOST: ${{ secrets.CVM_HOST }}
+          SSH_USER: ${{ secrets.CVM_SSH_USER || 'ubuntu' }}
+        run: |
+          FULL_IMAGE="$IMAGE_REPO:${{ steps.tag.outputs.tag }}"
+          echo "即将部署: $FULL_IMAGE"
+          ssh "$SSH_USER@$CVM_HOST" bash -s -- \
+            "$FULL_IMAGE" \
+            "${{ inputs.container_name }}" \
+            "${{ inputs.host_port }}" \
+            "${{ inputs.spring_profile }}" \
+            "${{ inputs.memory_limit }}" \
+            "${{ inputs.environment_name }}" <<'REMOTE'
+          set -euo pipefail
+          FULL_IMAGE="$1"; NAME="$2"; PORT="$3"; PROFILE="$4"; MEM="$5"; ENVN="$6"
+
+          # --- 1. 前置校验 ---
+          case "$FULL_IMAGE" in
+            *:) echo "ERROR: 镜像 tag 为空，已中止" >&2; exit 1 ;;
+          esac
+          if [ "$PORT" = "8080" ] && [ "$NAME" != "rest-service" ]; then
+            echo "ERROR: 8080 端口只能给生产容器使用" >&2; exit 1
+          fi
+          if [ "$PORT" = "8090" ] && [ "$NAME" = "rest-service" ]; then
+            echo "ERROR: 预发容器不能使用生产容器名" >&2; exit 1
+          fi
+
+          # --- 2. 端口占用检查（排除自己）---
+          OCCUPIED=$(docker ps --format '{{.Names}} {{.Ports}}' \
+            | grep -E ":${PORT}->" | grep -v "^${NAME} " || true)
+          if [ -n "$OCCUPIED" ]; then
+            echo "ERROR: 端口 $PORT 已被其他容器占用: $OCCUPIED" >&2; exit 1
+          fi
+
+          # --- 3. 网络就绪 ---
+          docker network inspect app-net >/dev/null 2>&1 \
+            || docker network create app-net
+
+          # --- 4. 拉镜像 ---
+          docker pull "$FULL_IMAGE"
+
+          # --- 5. 记录旧镜像（回滚用）---
+          OLD_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$NAME" 2>/dev/null || echo "")
+          echo "旧镜像: ${OLD_IMAGE:-<无>}"
+
+          # --- 6. 替换容器 ---
+          docker rm -f "$NAME" >/dev/null 2>&1 || true
+          docker run -d --name "$NAME" \
+            --restart unless-stopped \
+            --network app-net \
+            -p "${PORT}:8080" \
+            -m "$MEM" --memory-swap "$MEM" \
+            -e SPRING_PROFILES_ACTIVE="$PROFILE" \
+            -e APP_ENV="$ENVN" \
+            -e JAVA_TOOL_OPTIONS="-Xmx$(( ${MEM%m} * 3 / 4 ))m" \
+            --log-opt max-size=20m --log-opt max-file=3 \
+            "$FULL_IMAGE"
+
+          # --- 7. 健康检查 ---
+          for i in $(seq 1 30); do
+            if docker exec "$NAME" sh -c "curl -fsS http://127.0.0.1:8080/greeting1 >/dev/null 2>&1" \
+               || docker exec "$NAME" sh -c "wget -q -O- http://127.0.0.1:8080/greeting1 >/dev/null 2>&1"; then
+              echo "健康检查通过（第 ${i} 次）"
+              docker ps --filter "name=$NAME" --format '{{.Names}}\t{{.Status}}\t{{.Ports}}'
+              exit 0
+            fi
+            sleep 2
+          done
+
+          # --- 8. 失败：打印日志并回滚 ---
+          echo "ERROR: 健康检查失败，最近日志：" >&2
+          docker logs --tail 100 "$NAME" >&2 || true
+          docker rm -f "$NAME" >/dev/null 2>&1 || true
+          if [ -n "$OLD_IMAGE" ]; then
+            echo "尝试回滚到 $OLD_IMAGE" >&2
+            docker run -d --name "$NAME" --restart unless-stopped \
+              --network app-net -p "${PORT}:8080" -m "$MEM" \
+              -e SPRING_PROFILES_ACTIVE="$PROFILE" "$OLD_IMAGE" || true
+          fi
+          exit 1
+          REMOTE

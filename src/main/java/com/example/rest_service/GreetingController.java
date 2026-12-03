@@ -10,6 +10,14 @@ public class GreetingController {
     private static final String template = "Hello, %s!";
     private final AtomicLong counter = new AtomicLong();
 
+    @org.springframework.beans.factory.annotation.Value("${app.env:unknown}")
+    private String appEnv;
+
+    @GetMapping("/env")
+    public String env() {
+        return appEnv;
+    }
+
 
     @GetMapping("/greeting1")
     public Greeting greeting1(@RequestParam(defaultValue = "World") String name) {

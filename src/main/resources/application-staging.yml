@@ -1,0 +1,14 @@
+server:
+  port: 8080          # 容器内端口固定 8080，宿主机映射由流水线控制
+
+spring:
+  application:
+    name: rest-service-staging
+
+logging:
+  level:
+    root: INFO
+    com.example: DEBUG
+
+app:
+  env: staging

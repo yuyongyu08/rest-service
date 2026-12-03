@@ -1,0 +1,27 @@
+name: Deploy STAGING (8090)
+
+on:
+  push:
+    branches: [ "develop", "release/**" ]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: '回滚用：指定要部署的镜像 tag（留空则用本次 commit）'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment_name: staging
+      container_name: rest-service-staging
+      host_port: "8090"
+      tag_prefix: "staging-"
+      spring_profile: staging
+      memory_limit: "512m"
+      image_tag: ${{ github.event.inputs.image_tag || '' }}
+    secrets: inherit

@@ -1,0 +1,27 @@
+name: Deploy PRODUCTION (8080)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: '回滚用：指定要部署的镜像 tag（留空则用本次 commit）'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment_name: production
+      container_name: rest-service
+      host_port: "8080"
+      tag_prefix: ""
+      spring_profile: prod
+      memory_limit: "768m"
+      image_tag: ${{ github.event.inputs.image_tag || '' }}
+    secrets: inherit

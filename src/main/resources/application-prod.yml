@@ -1,0 +1,14 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: rest-service
+
+logging:
+  level:
+    root: WARN
+    com.example: INFO
+
+app:
+  env: production
