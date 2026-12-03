@@ -74,6 +74,7 @@ jobs:
           docker rm -f "$NAME" || true
           docker run -d --name "$NAME" --restart unless-stopped \
             --network app-net \
+            -p "$PORT:8080" \
             "$FULL_IMAGE"
           sleep 5
           docker ps --filter "name=$NAME" --format '{{.Status}}'
